@@ -398,9 +398,9 @@ class GhostRadarRuntime:
 
             sess_opts = ort.SessionOptions()
             sess_opts.inter_op_num_threads = 1
-            sess_opts.intra_op_num_threads = max(1, int(os.environ.get("GHOSTRADAR_ONNX_THREADS", "2")))
-            sess_opts.enable_mem_pattern = True
-            sess_opts.enable_cpu_mem_arena = True
+            sess_opts.intra_op_num_threads = max(1, int(os.environ.get("GHOSTRADAR_ONNX_THREADS", "1")))
+            sess_opts.enable_mem_pattern = False
+            sess_opts.enable_cpu_mem_arena = False
             self.ort_session = ort.InferenceSession(
                 str(self.checkpoint_path),
                 sess_options=sess_opts,

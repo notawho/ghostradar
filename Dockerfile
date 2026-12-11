@@ -36,4 +36,4 @@ ENV HOME=/tmp \
 
 EXPOSE 7860
 
-CMD ["sh", "-c", "uvicorn ghostradar.api.server:app --host 0.0.0.0 --port ${PORT:-7860}"]
+CMD ["sh", "-c", "uvicorn ghostradar.api.server:app --host 0.0.0.0 --port ${PORT:-7860} --workers 1"]
