@@ -1,0 +1,35 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "ghostradar"
+version = "0.1.0"
+description = "2D Multi-Agent Flow Matching Fog-of-War Ghost Radar & Counterfactual Clutch Simulator for CS2"
+readme = "SPEC.md"
+requires-python = ">=3.11"
+dependencies = [
+    "torch",
+    "httpx",
+    "pyarrow",
+    "polars",
+    "numpy",
+    "scipy",
+    "fastapi",
+    "uvicorn",
+    "pydantic",
+    "huggingface-hub",
+    "pytest",
+    "ruff",
+    "matplotlib",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/ghostradar"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"

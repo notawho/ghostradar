@@ -1,0 +1,550 @@
+{
+  "dataset": "ArnieRamesh/CounterStrike-Dataset",
+  "train_parquet": {
+    "path": "releases/tiny/train.parquet",
+    "num_rows": 3,
+    "columns": {
+      "match_id": "String",
+      "demo_sha256": "String",
+      "split": "String"
+    },
+    "map_column": null,
+    "match_id_column": "match_id",
+    "selected_map": "de_dust2",
+    "selected_match_id": "2b2b1b87de"
+  },
+  "members_parquet": {
+    "path": "indexes/members/map=de_dust2/match=2b2b1b87de/members.parquet",
+    "num_rows": 1480,
+    "columns": {
+      "sample_key": "String",
+      "member": "String",
+      "shard_path": "String",
+      "byte_offset": "Int64",
+      "byte_length": "Int64",
+      "shard_sha256": "String"
+    },
+    "discovered_roles": {
+      "sample_key_column": "sample_key",
+      "member_column": "member",
+      "shard_column": "shard_path",
+      "offset_column": "byte_offset",
+      "length_column": "byte_length"
+    },
+    "unique_members": [
+      "actions.npy",
+      "audio.flac",
+      "depth.mkv",
+      "masks.mkv",
+      "metadata.json",
+      "rgb.mp4",
+      "states.npy"
+    ]
+  },
+  "range_fetch": {
+    "mode": "separate_ranges",
+    "http_status": 206,
+    "sample_key": "match_2b2b1b87de__r001_p00",
+    "states_shard": "shards/map=de_dust2/match=2b2b1b87de/000003.tar",
+    "states_range_header": "bytes=1174469632-1174724433",
+    "metadata_shard": "shards/map=de_dust2/match=2b2b1b87de/000003.tar",
+    "metadata_range_header": "bytes=1210005504-1210005808",
+    "total_bytes_fetched": 255107,
+    "states_member": "states.npy",
+    "metadata_member": "metadata.json",
+    "states_unwrap_mode": "direct",
+    "metadata_unwrap_mode": "direct"
+  },
+  "states_npy": {
+    "shape": [
+      2566
+    ],
+    "dtype": {
+      "kind": "structured",
+      "itemsize": 99,
+      "fields": [
+        {
+          "name": "tick",
+          "dtype": "uint32",
+          "shape": [],
+          "base_dtype": "uint32",
+          "offset": 0
+        },
+        {
+          "name": "pitch",
+          "dtype": "float32",
+          "shape": [],
+          "base_dtype": "float32",
+          "offset": 4
+        },
+        {
+          "name": "yaw",
+          "dtype": "float32",
+          "shape": [],
+          "base_dtype": "float32",
+          "offset": 8
+        },
+        {
+          "name": "pos_x",
+          "dtype": "float32",
+          "shape": [],
+          "base_dtype": "float32",
+          "offset": 12
+        },
+        {
+          "name": "pos_y",
+          "dtype": "float32",
+          "shape": [],
+          "base_dtype": "float32",
+          "offset": 16
+        },
+        {
+          "name": "pos_z",
+          "dtype": "float32",
+          "shape": [],
+          "base_dtype": "float32",
+          "offset": 20
+        },
+        {
+          "name": "vel_x",
+          "dtype": "float32",
+          "shape": [],
+          "base_dtype": "float32",
+          "offset": 24
+        },
+        {
+          "name": "vel_y",
+          "dtype": "float32",
+          "shape": [],
+          "base_dtype": "float32",
+          "offset": 28
+        },
+        {
+          "name": "vel_z",
+          "dtype": "float32",
+          "shape": [],
+          "base_dtype": "float32",
+          "offset": 32
+        },
+        {
+          "name": "grounded",
+          "dtype": "uint8",
+          "shape": [],
+          "base_dtype": "uint8",
+          "offset": 36
+        },
+        {
+          "name": "duck_amount",
+          "dtype": "float32",
+          "shape": [],
+          "base_dtype": "float32",
+          "offset": 37
+        },
+        {
+          "name": "active_weapon_id",
+          "dtype": "uint16",
+          "shape": [],
+          "base_dtype": "uint16",
+          "offset": 41
+        },
+        {
+          "name": "inventory_ids",
+          "dtype": "('<u2', (16,))",
+          "shape": [
+            16
+          ],
+          "base_dtype": "uint16",
+          "offset": 43
+        },
+        {
+          "name": "is_scoped",
+          "dtype": "uint8",
+          "shape": [],
+          "base_dtype": "uint8",
+          "offset": 75
+        },
+        {
+          "name": "zoom_level",
+          "dtype": "uint8",
+          "shape": [],
+          "base_dtype": "uint8",
+          "offset": 76
+        },
+        {
+          "name": "is_reloading",
+          "dtype": "uint8",
+          "shape": [],
+          "base_dtype": "uint8",
+          "offset": 77
+        },
+        {
+          "name": "ammo_clip",
+          "dtype": "uint8",
+          "shape": [],
+          "base_dtype": "uint8",
+          "offset": 78
+        },
+        {
+          "name": "ammo_reserve",
+          "dtype": "uint16",
+          "shape": [],
+          "base_dtype": "uint16",
+          "offset": 79
+        },
+        {
+          "name": "player_alive",
+          "dtype": "uint8",
+          "shape": [],
+          "base_dtype": "uint8",
+          "offset": 81
+        },
+        {
+          "name": "health",
+          "dtype": "uint8",
+          "shape": [],
+          "base_dtype": "uint8",
+          "offset": 82
+        },
+        {
+          "name": "armor_value",
+          "dtype": "uint8",
+          "shape": [],
+          "base_dtype": "uint8",
+          "offset": 83
+        },
+        {
+          "name": "has_helmet",
+          "dtype": "uint8",
+          "shape": [],
+          "base_dtype": "uint8",
+          "offset": 84
+        },
+        {
+          "name": "has_defuser",
+          "dtype": "uint8",
+          "shape": [],
+          "base_dtype": "uint8",
+          "offset": 85
+        },
+        {
+          "name": "has_bomb",
+          "dtype": "uint8",
+          "shape": [],
+          "base_dtype": "uint8",
+          "offset": 86
+        },
+        {
+          "name": "balance",
+          "dtype": "uint16",
+          "shape": [],
+          "base_dtype": "uint16",
+          "offset": 87
+        },
+        {
+          "name": "flash_duration",
+          "dtype": "float32",
+          "shape": [],
+          "base_dtype": "float32",
+          "offset": 89
+        },
+        {
+          "name": "took_fire_damage",
+          "dtype": "uint8",
+          "shape": [],
+          "base_dtype": "uint8",
+          "offset": 93
+        },
+        {
+          "name": "team_num",
+          "dtype": "uint8",
+          "shape": [],
+          "base_dtype": "uint8",
+          "offset": 94
+        },
+        {
+          "name": "t_score",
+          "dtype": "uint8",
+          "shape": [],
+          "base_dtype": "uint8",
+          "offset": 95
+        },
+        {
+          "name": "ct_score",
+          "dtype": "uint8",
+          "shape": [],
+          "base_dtype": "uint8",
+          "offset": 96
+        },
+        {
+          "name": "kills",
+          "dtype": "uint16",
+          "shape": [],
+          "base_dtype": "uint16",
+          "offset": 97
+        }
+      ]
+    },
+    "field_stats": {
+      "tick": {
+        "dtype": "uint32",
+        "shape_per_row": [],
+        "min": 5304.0,
+        "max": 10434.0
+      },
+      "pitch": {
+        "dtype": "float32",
+        "shape_per_row": [],
+        "min": -4.844970703125,
+        "max": 32.0509033203125
+      },
+      "yaw": {
+        "dtype": "float32",
+        "shape_per_row": [],
+        "min": -179.97286987304688,
+        "max": 179.97665405273438
+      },
+      "pos_x": {
+        "dtype": "float32",
+        "shape_per_row": [],
+        "min": -1397.9002685546875,
+        "max": 453.9373779296875
+      },
+      "pos_y": {
+        "dtype": "float32",
+        "shape_per_row": [],
+        "min": 173.66827392578125,
+        "max": 2373.003662109375
+      },
+      "pos_z": {
+        "dtype": "float32",
+        "shape_per_row": [],
+        "min": -129.21551513671875,
+        "max": 57.78125
+      },
+      "vel_x": {
+        "dtype": "float32",
+        "shape_per_row": [],
+        "min": -256.578125,
+        "max": 249.9794921875
+      },
+      "vel_y": {
+        "dtype": "float32",
+        "shape_per_row": [],
+        "min": -278.265625,
+        "max": 249.984375
+      },
+      "vel_z": {
+        "dtype": "float32",
+        "shape_per_row": [],
+        "min": -281.0,
+        "max": 286.0
+      },
+      "grounded": {
+        "dtype": "uint8",
+        "shape_per_row": [],
+        "min": 0.0,
+        "max": 1.0
+      },
+      "duck_amount": {
+        "dtype": "float32",
+        "shape_per_row": [],
+        "min": 0.0,
+        "max": 0.7311347126960754
+      },
+      "active_weapon_id": {
+        "dtype": "uint16",
+        "shape_per_row": [],
+        "min": 45.0,
+        "max": 515.0
+      },
+      "inventory_ids": {
+        "dtype": "uint16",
+        "shape_per_row": [
+          16
+        ],
+        "min": 0.0,
+        "max": 515.0
+      },
+      "is_scoped": {
+        "dtype": "uint8",
+        "shape_per_row": [],
+        "min": 0.0,
+        "max": 0.0
+      },
+      "zoom_level": {
+        "dtype": "uint8",
+        "shape_per_row": [],
+        "min": 0.0,
+        "max": 0.0
+      },
+      "is_reloading": {
+        "dtype": "uint8",
+        "shape_per_row": [],
+        "min": 0.0,
+        "max": 0.0
+      },
+      "ammo_clip": {
+        "dtype": "uint8",
+        "shape_per_row": [],
+        "min": 0.0,
+        "max": 20.0
+      },
+      "ammo_reserve": {
+        "dtype": "uint16",
+        "shape_per_row": [],
+        "min": 3.0,
+        "max": 65535.0
+      },
+      "player_alive": {
+        "dtype": "uint8",
+        "shape_per_row": [],
+        "min": 1.0,
+        "max": 1.0
+      },
+      "health": {
+        "dtype": "uint8",
+        "shape_per_row": [],
+        "min": 100.0,
+        "max": 100.0
+      },
+      "armor_value": {
+        "dtype": "uint8",
+        "shape_per_row": [],
+        "min": 100.0,
+        "max": 100.0
+      },
+      "has_helmet": {
+        "dtype": "uint8",
+        "shape_per_row": [],
+        "min": 1.0,
+        "max": 1.0
+      },
+      "has_defuser": {
+        "dtype": "uint8",
+        "shape_per_row": [],
+        "min": 0.0,
+        "max": 0.0
+      },
+      "has_bomb": {
+        "dtype": "uint8",
+        "shape_per_row": [],
+        "min": 0.0,
+        "max": 0.0
+      },
+      "balance": {
+        "dtype": "uint16",
+        "shape_per_row": [],
+        "min": 100.0,
+        "max": 3600.0
+      },
+      "flash_duration": {
+        "dtype": "float32",
+        "shape_per_row": [],
+        "min": 0.0,
+        "max": 0.0
+      },
+      "took_fire_damage": {
+        "dtype": "uint8",
+        "shape_per_row": [],
+        "min": 0.0,
+        "max": 0.0
+      },
+      "team_num": {
+        "dtype": "uint8",
+        "shape_per_row": [],
+        "min": 3.0,
+        "max": 3.0
+      },
+      "t_score": {
+        "dtype": "uint8",
+        "shape_per_row": [],
+        "min": 0.0,
+        "max": 0.0
+      },
+      "ct_score": {
+        "dtype": "uint8",
+        "shape_per_row": [],
+        "min": 1.0,
+        "max": 2.0
+      },
+      "kills": {
+        "dtype": "uint16",
+        "shape_per_row": [],
+        "min": 0.0,
+        "max": 0.0
+      }
+    }
+  },
+  "metadata_json": {
+    "keys": [
+      "audio_channels",
+      "audio_sample_rate",
+      "fps",
+      "frame0_tick",
+      "frame_tick_stride",
+      "frames",
+      "map",
+      "match_id",
+      "num_audio_samples",
+      "player_id",
+      "pov_idx",
+      "round_idx",
+      "sample_key",
+      "team_side"
+    ],
+    "sample": {
+      "sample_key": "match_2b2b1b87de__r001_p00",
+      "map": "de_dust2",
+      "match_id": "2b2b1b87de",
+      "round_idx": 1,
+      "pov_idx": 0,
+      "player_id": 0,
+      "team_side": "CT",
+      "frame0_tick": 5304,
+      "frames": 2566,
+      "fps": 32,
+      "frame_tick_stride": 2,
+      "num_audio_samples": 3536269,
+      "audio_sample_rate": 44100,
+      "audio_channels": 2
+    }
+  },
+  "dust2_radar_projection": {
+    "calibration": {
+      "POS_X": -2476.0,
+      "POS_Y": 3239.0,
+      "SCALE": 4.4
+    },
+    "coord_fields": {
+      "x": "pos_x",
+      "y": "pos_y",
+      "z": "pos_z",
+      "alive_filter": "player_alive"
+    },
+    "valid_frames": 2566,
+    "total_frames": 2566,
+    "world_coords_valid": {
+      "x_min": -1397.9002685546875,
+      "x_max": 453.9373779296875,
+      "y_min": 173.66827392578125,
+      "y_max": 2373.003662109375,
+      "z_min": -129.21551513671875,
+      "z_max": 57.78125
+    },
+    "pixel_coords_valid": {
+      "px_min": 245.022666237571,
+      "px_max": 665.8948586203835,
+      "py_min": 196.81734952059657,
+      "py_max": 696.6663013805043,
+      "within_0_1024": true
+    },
+    "normalized_coords_valid": {
+      "nx_min": -0.5214401050047441,
+      "nx_max": 0.3005758957429365,
+      "ny_min": -0.6155911142175848,
+      "ny_max": 0.36067636988379737,
+      "nz_min": -0.2523740530014038,
+      "nz_max": 0.11285400390625
+    }
+  }
+}

@@ -1,0 +1,26 @@
+# Data, checkpoints, and large binary artifacts
+/data/
+/checkpoints/
+/checkpoints_kaggle/
+*.npz
+*.npy
+*.pt
+
+# Node / Web
+node_modules/
+web/dist/
+
+# Python / Virtualenv / Caches
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.ruff_cache/
+
+# OS / Environment
+.DS_Store
+.env
