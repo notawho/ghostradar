@@ -1,0 +1,13 @@
+.git/
+data/
+checkpoints/
+checkpoints_kaggle/
+.venv/
+web/node_modules/
+web/dist/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.DS_Store
+.env

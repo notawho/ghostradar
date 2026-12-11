@@ -232,3 +232,43 @@ def test_static_web_dist_mount(tmp_path: Path) -> None:
         health_resp = client.get("/api/health")
         assert health_resp.status_code == 200
         assert health_resp.json()["status"] == "ok"
+
+
+def test_demo_assets_fallback_and_port(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    import ghostradar.api.server as server_mod
+
+    monkeypatch.delenv("PORT", raising=False)
+    assert server_mod.get_server_port() == 7860
+    monkeypatch.setenv("PORT", "8000")
+    assert server_mod.get_server_port() == 8000
+
+    monkeypatch.setattr(server_mod, "_DEFAULT_CHECKPOINT_PATH", tmp_path / "missing.pt")
+    monkeypatch.setattr(server_mod, "_DEFAULT_DATA_DIR", tmp_path / "missing_data")
+
+    app = server_mod.create_app()
+    with TestClient(app) as client:
+        health_resp = client.get("/api/health")
+        assert health_resp.status_code == 200
+        health = health_resp.json()
+        assert health["model_loaded"] is True
+        assert health["num_rounds"] == 6
+
+        rounds_resp = client.get("/api/rounds")
+        assert rounds_resp.status_code == 200
+        rounds = rounds_resp.json()["rounds"]
+        assert len(rounds) == 6
+
+        first = rounds[0]
+        pred_resp = client.post(
+            "/api/predict",
+            json={
+                "round_id": first["round_id"],
+                "frame_idx": first["default_frame_idx"],
+                "observer_side": "CT",
+                "num_samples": 4,
+                "num_steps": 4,
+                "seed": 42,
+            },
+        )
+        assert pred_resp.status_code == 200, pred_resp.text
+        assert pred_resp.json()["num_samples"] == 4

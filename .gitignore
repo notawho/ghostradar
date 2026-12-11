@@ -6,6 +6,10 @@
 *.npy
 *.pt
 
+# Allow curated demo assets for Hugging Face Space deployment
+!demo_assets/
+!demo_assets/**
+
 # Node / Web
 node_modules/
 web/dist/

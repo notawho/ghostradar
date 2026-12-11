@@ -80,6 +80,9 @@ from ghostradar.models.sampler import sample_trajectories
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _DEFAULT_CHECKPOINT_PATH = _REPO_ROOT / "checkpoints" / "flow_dit_dust2.pt"
 _DEFAULT_DATA_DIR = _REPO_ROOT / "data" / "processed" / "de_dust2"
+_DEMO_ASSETS_DIR = _REPO_ROOT / "demo_assets"
+_DEMO_CHECKPOINT_PATH = _DEMO_ASSETS_DIR / "flow_dit_dust2.pt"
+_DEMO_ROUNDS_DIR = _DEMO_ASSETS_DIR / "rounds"
 _DEFAULT_BENCHMARK_PATH = _REPO_ROOT / "docs" / "benchmark_results.json"
 _DEFAULT_CHART_PATH = _REPO_ROOT / "docs" / "ablation_chart.png"
 _DEFAULT_WEB_DIST_DIR = _REPO_ROOT / "web" / "dist"
@@ -347,9 +350,14 @@ class GhostRadarRuntime:
         if not self.checkpoint_path.is_file():
             raise FileNotFoundError(f"Model checkpoint not found: {self.checkpoint_path}")
 
-        self.test_dir = self.data_dir / "test"
-        if not self.test_dir.is_dir():
-            raise FileNotFoundError(f"Test split directory not found: {self.test_dir}")
+        if (self.data_dir / "test").is_dir():
+            self.test_dir = self.data_dir / "test"
+        elif self.data_dir.is_dir() and any(self.data_dir.glob("*.npz")):
+            self.test_dir = self.data_dir
+        else:
+            raise FileNotFoundError(
+                f"Test split directory or .npz rounds not found: {self.data_dir}"
+            )
 
         walkable_path = self.data_dir / "walkable_mask.npy"
         if not walkable_path.is_file():
@@ -666,13 +674,37 @@ class GhostRadarRuntime:
         )
 
 
-def _resolve_path(explicit: Path | str | None, env_var: str, default: Path) -> Path:
+def _is_valid_data_dir(path: Path) -> bool:
+    if not (path / "walkable_mask.npy").is_file():
+        return False
+    test_subdir = path / "test"
+    if test_subdir.is_dir() and any(test_subdir.glob("*.npz")):
+        return True
+    return path.is_dir() and any(path.glob("*.npz"))
+
+
+def _resolve_path_with_fallback(
+    explicit: Path | str | None,
+    env_var: str,
+    default: Path,
+    fallback: Path | None = None,
+    validator: Any | None = None,
+) -> Path:
     if explicit is not None:
         return Path(explicit)
     env_val = os.environ.get(env_var)
     if env_val:
         return Path(env_val)
+    if validator is None or validator(default):
+        return default
+    if fallback is not None and validator(fallback):
+        return fallback
     return default
+
+
+def get_server_port() -> int:
+    """Return the HTTP port from PORT env var, defaulting to 7860."""
+    return int(os.environ.get("PORT", "7860"))
 
 
 def create_app(
@@ -683,11 +715,29 @@ def create_app(
     web_dist_dir: Path | str | None = None,
 ) -> FastAPI:
     """Create and configure the GhostRadar FastAPI application."""
-    ckpt_p = _resolve_path(checkpoint_path, "GHOSTRADAR_CHECKPOINT", _DEFAULT_CHECKPOINT_PATH)
-    data_p = _resolve_path(data_dir, "GHOSTRADAR_DATA_DIR", _DEFAULT_DATA_DIR)
-    bench_p = _resolve_path(benchmark_path, "GHOSTRADAR_BENCHMARK_PATH", _DEFAULT_BENCHMARK_PATH)
-    chart_p = _resolve_path(chart_path, "GHOSTRADAR_CHART_PATH", _DEFAULT_CHART_PATH)
-    dist_p = _resolve_path(web_dist_dir, "GHOSTRADAR_WEB_DIST", _DEFAULT_WEB_DIST_DIR)
+    ckpt_p = _resolve_path_with_fallback(
+        checkpoint_path,
+        "GHOSTRADAR_CHECKPOINT",
+        _DEFAULT_CHECKPOINT_PATH,
+        fallback=_DEMO_CHECKPOINT_PATH,
+        validator=lambda p: p.is_file(),
+    )
+    data_p = _resolve_path_with_fallback(
+        data_dir,
+        "GHOSTRADAR_DATA_DIR",
+        _DEFAULT_DATA_DIR,
+        fallback=_DEMO_ROUNDS_DIR,
+        validator=_is_valid_data_dir,
+    )
+    bench_p = _resolve_path_with_fallback(
+        benchmark_path, "GHOSTRADAR_BENCHMARK_PATH", _DEFAULT_BENCHMARK_PATH
+    )
+    chart_p = _resolve_path_with_fallback(
+        chart_path, "GHOSTRADAR_CHART_PATH", _DEFAULT_CHART_PATH
+    )
+    dist_p = _resolve_path_with_fallback(
+        web_dist_dir, "GHOSTRADAR_WEB_DIST", _DEFAULT_WEB_DIST_DIR
+    )
 
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
@@ -772,3 +822,13 @@ def create_app(
 
 
 app = create_app()
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    uvicorn.run(
+        "ghostradar.api.server:app",
+        host=os.environ.get("HOST", "0.0.0.0"),
+        port=get_server_port(),
+    )
