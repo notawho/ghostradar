@@ -1,0 +1,48 @@
+{
+  "map": "de_dust2",
+  "dataset": "ArnieRamesh/CounterStrike-Dataset (notawho/ghostradar-dust2-states)",
+  "device": "Tesla T4",
+  "dry_run": false,
+  "elapsed_minutes": 89.75,
+  "splits": {
+    "train_rounds": 627,
+    "val_rounds": 90,
+    "test_rounds": 87,
+    "train_windows": 101426,
+    "val_windows": 6754,
+    "test_windows": 6170
+  },
+  "flow_dit": {
+    "parameters": 13999332,
+    "epochs_completed": 7,
+    "best_epoch": 6,
+    "best_val_loss": 0.19782,
+    "ode_solver": "12-step Midpoint (RK2) with t=0 observed inpainting",
+    "metrics": {
+      "ghost_min_dist_1_units": 1222.78,
+      "ghost_min_dist_20_units": 281.23,
+      "min_ade_20_units": 432.93,
+      "min_fde_20_units": 225.34,
+      "wall_violation_pct": 15.136,
+      "latency_k50_ms": 1825.21,
+      "evaluated_ghost_agents": 2821.0,
+      "evaluated_scenes": 800.0
+    }
+  },
+  "lstm_baseline": {
+    "parameters": 1532492,
+    "epochs_completed": 18,
+    "best_epoch": 1,
+    "best_val_loss": 0.09894,
+    "metrics": {
+      "ghost_min_dist_1_units": 959.28,
+      "ghost_min_dist_20_units": 959.28,
+      "min_ade_20_units": 571.84,
+      "min_fde_20_units": 708.49,
+      "wall_violation_pct": 29.611,
+      "latency_k50_ms": 2.78,
+      "evaluated_ghost_agents": 2821.0,
+      "evaluated_scenes": 800.0
+    }
+  }
+}
