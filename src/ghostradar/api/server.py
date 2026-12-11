@@ -74,7 +74,33 @@ from ghostradar.config import (
 from ghostradar.data.fog_of_war import apply_fog_of_war, compute_obs_mask
 from ghostradar.models.onnx_sampler import sample_trajectories_onnx
 
-_REPO_ROOT = Path(__file__).resolve().parents[3]
+def _has_repo_assets(root: Path) -> bool:
+    """Return True if root contains any expected GhostRadar asset directory."""
+    return (
+        (root / "demo_assets").is_dir()
+        or (root / "data").is_dir()
+        or (root / "web" / "dist").is_dir()
+    )
+
+
+def resolve_repo_root() -> Path:
+    """Resolve the repository/app root via GHOSTRADAR_ROOT, cwd, or package layout."""
+    candidates: list[Path] = []
+    env_root = os.environ.get("GHOSTRADAR_ROOT")
+    if env_root:
+        candidates.append(Path(env_root).expanduser().resolve())
+    candidates.append(Path.cwd().resolve())
+    file_path = Path(__file__).resolve()
+    if len(file_path.parents) > 3:
+        candidates.append(file_path.parents[3])
+
+    for candidate in candidates:
+        if _has_repo_assets(candidate):
+            return candidate
+    return candidates[0]
+
+
+_REPO_ROOT = resolve_repo_root()
 _DEFAULT_CHECKPOINT_PATH = _REPO_ROOT / "checkpoints" / "flow_dit_dust2.pt"
 _DEFAULT_ONNX_PATH = _REPO_ROOT / "checkpoints" / "flow_dit_dust2.onnx"
 _DEFAULT_DATA_DIR = _REPO_ROOT / "data" / "processed" / "de_dust2"
@@ -792,21 +818,32 @@ def get_server_port() -> int:
     return int(os.environ.get("PORT", "7860"))
 
 
-def _resolve_checkpoint_path(explicit: Path | str | None) -> Path:
+def _resolve_checkpoint_path(explicit: Path | str | None, root: Path | None = None) -> Path:
     if explicit is not None:
         return Path(explicit)
     env_val = os.environ.get("GHOSTRADAR_CHECKPOINT")
     if env_val:
         return Path(env_val)
-    for candidate in (
-        _DEMO_ONNX_PATH,
-        _DEFAULT_ONNX_PATH,
-        _DEFAULT_CHECKPOINT_PATH,
-        _DEMO_CHECKPOINT_PATH,
-    ):
+    if root is None or root == _REPO_ROOT:
+        candidates = (
+            _DEMO_ONNX_PATH,
+            _DEFAULT_ONNX_PATH,
+            _DEFAULT_CHECKPOINT_PATH,
+            _DEMO_CHECKPOINT_PATH,
+        )
+        fallback = _DEFAULT_CHECKPOINT_PATH
+    else:
+        candidates = (
+            root / "demo_assets" / "flow_dit_dust2.onnx",
+            root / "checkpoints" / "flow_dit_dust2.onnx",
+            root / "checkpoints" / "flow_dit_dust2.pt",
+            root / "demo_assets" / "flow_dit_dust2.pt",
+        )
+        fallback = root / "checkpoints" / "flow_dit_dust2.pt"
+    for candidate in candidates:
         if candidate.is_file():
             return candidate
-    return _DEFAULT_CHECKPOINT_PATH
+    return fallback
 
 
 def create_app(
@@ -817,22 +854,36 @@ def create_app(
     web_dist_dir: Path | str | None = None,
 ) -> FastAPI:
     """Create and configure the GhostRadar FastAPI application."""
-    ckpt_p = _resolve_checkpoint_path(checkpoint_path)
+    root = resolve_repo_root()
+    if root == _REPO_ROOT:
+        default_data_dir = _DEFAULT_DATA_DIR
+        demo_rounds_dir = _DEMO_ROUNDS_DIR
+        default_benchmark_path = _DEFAULT_BENCHMARK_PATH
+        default_chart_path = _DEFAULT_CHART_PATH
+        default_web_dist_dir = _DEFAULT_WEB_DIST_DIR
+    else:
+        default_data_dir = root / "data" / "processed" / "de_dust2"
+        demo_rounds_dir = root / "demo_assets" / "rounds"
+        default_benchmark_path = root / "docs" / "benchmark_results.json"
+        default_chart_path = root / "docs" / "ablation_chart.png"
+        default_web_dist_dir = root / "web" / "dist"
+
+    ckpt_p = _resolve_checkpoint_path(checkpoint_path, root=root)
     data_p = _resolve_path_with_fallback(
         data_dir,
         "GHOSTRADAR_DATA_DIR",
-        _DEFAULT_DATA_DIR,
-        fallback=_DEMO_ROUNDS_DIR,
+        default_data_dir,
+        fallback=demo_rounds_dir,
         validator=_is_valid_data_dir,
     )
     bench_p = _resolve_path_with_fallback(
-        benchmark_path, "GHOSTRADAR_BENCHMARK_PATH", _DEFAULT_BENCHMARK_PATH
+        benchmark_path, "GHOSTRADAR_BENCHMARK_PATH", default_benchmark_path
     )
     chart_p = _resolve_path_with_fallback(
-        chart_path, "GHOSTRADAR_CHART_PATH", _DEFAULT_CHART_PATH
+        chart_path, "GHOSTRADAR_CHART_PATH", default_chart_path
     )
     dist_p = _resolve_path_with_fallback(
-        web_dist_dir, "GHOSTRADAR_WEB_DIST", _DEFAULT_WEB_DIST_DIR
+        web_dist_dir, "GHOSTRADAR_WEB_DIST", default_web_dist_dir
     )
 
     @asynccontextmanager

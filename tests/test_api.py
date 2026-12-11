@@ -275,3 +275,83 @@ def test_demo_assets_fallback_and_port(monkeypatch: pytest.MonkeyPatch, tmp_path
         )
         assert pred_resp.status_code == 200, pred_resp.text
         assert pred_resp.json()["num_samples"] == 4
+
+
+def test_root_resolution_outside_repo(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    import ghostradar.api.server as server_mod
+
+    repo_root = Path(__file__).resolve().parents[1]
+    fake_file = (
+        tmp_path
+        / "usr"
+        / "local"
+        / "lib"
+        / "python3.11"
+        / "site-packages"
+        / "ghostradar"
+        / "api"
+        / "server.py"
+    )
+    fake_file.parent.mkdir(parents=True)
+    fake_file.write_text("# simulated site-packages module", encoding="utf-8")
+    monkeypatch.setattr(server_mod, "__file__", str(fake_file))
+
+    app_root = tmp_path / "app"
+    (app_root / "demo_assets").mkdir(parents=True)
+    (app_root / "demo_assets" / "flow_dit_dust2.onnx").symlink_to(
+        repo_root / "demo_assets" / "flow_dit_dust2.onnx"
+    )
+    (app_root / "demo_assets" / "rounds").symlink_to(repo_root / "demo_assets" / "rounds")
+    (app_root / "docs").mkdir(parents=True)
+    (app_root / "docs" / "benchmark_results.json").symlink_to(
+        repo_root / "docs" / "benchmark_results.json"
+    )
+    (app_root / "web" / "dist").mkdir(parents=True)
+    (app_root / "web" / "dist" / "index.html").write_text(
+        "<html><body>Docker UI</body></html>", encoding="utf-8"
+    )
+
+    cwd_root = tmp_path / "other_cwd"
+    (cwd_root / "demo_assets").mkdir(parents=True)
+    empty_cwd = tmp_path / "empty"
+    empty_cwd.mkdir(parents=True)
+
+    # 1. GHOSTRADAR_ROOT takes precedence over cwd
+    monkeypatch.setenv("GHOSTRADAR_ROOT", str(app_root))
+    monkeypatch.chdir(cwd_root)
+    assert server_mod.resolve_repo_root() == app_root.resolve()
+
+    # 2. GHOSTRADAR_ROOT resolves all assets even when cwd has no assets and no checkpoints/ or data/ exist
+    monkeypatch.chdir(empty_cwd)
+    app = server_mod.create_app()
+    with TestClient(app) as client:
+        health_resp = client.get("/api/health")
+        assert health_resp.status_code == 200
+        health = health_resp.json()
+        assert health["checkpoint"] == "flow_dit_dust2.onnx"
+        assert health["device"] == "onnx-cpu"
+        assert health["num_rounds"] == 6
+
+        bench_resp = client.get("/api/benchmarks")
+        assert bench_resp.status_code == 200
+
+        root_resp = client.get("/")
+        assert root_resp.status_code == 200
+        assert "Docker UI" in root_resp.text
+
+    # 3. With GHOSTRADAR_ROOT unset, cwd is used before __file__.parents[3]
+    monkeypatch.delenv("GHOSTRADAR_ROOT", raising=False)
+    monkeypatch.chdir(app_root)
+    assert server_mod.resolve_repo_root() == app_root.resolve()
+
+    app_from_cwd = server_mod.create_app()
+    with TestClient(app_from_cwd) as client:
+        health_resp = client.get("/api/health")
+        assert health_resp.status_code == 200
+        health = health_resp.json()
+        assert health["checkpoint"] == "flow_dit_dust2.onnx"
+        assert health["num_rounds"] == 6
+
+        root_resp = client.get("/")
+        assert root_resp.status_code == 200
+        assert "Docker UI" in root_resp.text

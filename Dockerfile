@@ -27,6 +27,7 @@ COPY --chown=1000:1000 --from=web-builder /web/dist ./web/dist
 USER 1000
 
 ENV HOME=/tmp \
+    GHOSTRADAR_ROOT=/app \
     XDG_CACHE_HOME=/tmp/.cache \
     TORCH_HOME=/tmp/.cache/torch \
     MPLCONFIGDIR=/tmp/.cache/matplotlib \
