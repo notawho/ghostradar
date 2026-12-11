@@ -243,6 +243,7 @@ def test_demo_assets_fallback_and_port(monkeypatch: pytest.MonkeyPatch, tmp_path
     assert server_mod.get_server_port() == 8000
 
     monkeypatch.setattr(server_mod, "_DEFAULT_CHECKPOINT_PATH", tmp_path / "missing.pt")
+    monkeypatch.setattr(server_mod, "_DEFAULT_ONNX_PATH", tmp_path / "missing.onnx")
     monkeypatch.setattr(server_mod, "_DEFAULT_DATA_DIR", tmp_path / "missing_data")
 
     app = server_mod.create_app()
@@ -251,6 +252,8 @@ def test_demo_assets_fallback_and_port(monkeypatch: pytest.MonkeyPatch, tmp_path
         assert health_resp.status_code == 200
         health = health_resp.json()
         assert health["model_loaded"] is True
+        assert health["checkpoint"] == "flow_dit_dust2.onnx"
+        assert health["device"] == "onnx-cpu"
         assert health["num_rounds"] == 6
 
         rounds_resp = client.get("/api/rounds")

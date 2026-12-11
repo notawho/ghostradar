@@ -7,15 +7,14 @@ RUN npm ci
 COPY web/ ./
 RUN npm run build
 
-# Stage 2: Python 3.11 slim runtime for FastAPI + PyTorch CPU inference
+# Stage 2: Python 3.11 slim runtime for FastAPI + ONNXRuntime CPU inference (<350 MB RAM)
 FROM python:3.11-slim
 
 RUN useradd -m -u 1000 user
 
 WORKDIR /app
 
-RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch && \
-    pip install --no-cache-dir fastapi uvicorn pydantic numpy scipy
+RUN pip install --no-cache-dir onnxruntime fastapi uvicorn pydantic numpy scipy
 
 COPY --chown=1000:1000 pyproject.toml SPEC.md ./
 COPY --chown=1000:1000 src/ ./src/
@@ -29,7 +28,6 @@ USER 1000
 
 ENV HOME=/tmp \
     XDG_CACHE_HOME=/tmp/.cache \
-    HF_HOME=/tmp/.cache/huggingface \
     TORCH_HOME=/tmp/.cache/torch \
     MPLCONFIGDIR=/tmp/.cache/matplotlib \
     PYTHONDONTWRITEBYTECODE=1 \

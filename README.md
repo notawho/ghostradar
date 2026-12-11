@@ -1,14 +1,6 @@
----
-title: GhostRadar CS2
-emoji: 👻
-colorFrom: blue
-colorTo: amber
-sdk: docker
-app_port: 7860
-pinned: false
----
-
 # GhostRadar CS2 — Fog-of-War Ghost Radar & Counterfactual Clutch Simulator
+
+[Live Demo — coming soon](#)
 
 [![GitHub](https://img.shields.io/badge/GitHub-notawho%2Fghostradar-181717?logo=github)](https://github.com/notawho/ghostradar)
 [![Dataset](https://img.shields.io/badge/Dataset-CounterStrike--Dataset%20(CC%20BY--NC%204.0)-f59e0b)](https://huggingface.co/datasets/ArnieRamesh/CounterStrike-Dataset)
@@ -29,7 +21,7 @@ Source code: [https://github.com/notawho/ghostradar](https://github.com/notawho/
 - **Causal Fog-of-War Masking:** Enforces team-legal observability (`65 deg` FOV & `< 1800` units with walkable LOS, gunfire within `1600` units, or sprinting within `750` units) and zeroes out unobserved enemy kinematics.
 - **Factorized Flow Matching DiT (`FlowMatchingDiT`, 13,999,332 params):** `d_model=192`, `n_heads=6`, `6` alternating Temporal + Social Attention blocks with AdaLN-Zero conditioning, trained with Rectified Flow loss masked to living agents and a soft walkable-boundary penalty.
 - **12-Step Midpoint (RK2) ODE Sampler:** Integrates `K=50` parallel futures over `[33, 10, 4]` (`t=0` belief + `t=1..32` future), clamping observed or user-dragged agents at `t=0` after each step and freezing dead agents.
-- **Full-Stack Deployment:** FastAPI backend serving `/api/health`, `/api/map`, `/api/benchmarks`, `/api/rounds`, and `/api/predict`, bundled with a compiled React + TypeScript + Tailwind + HTML5 Canvas UI.
+- **Lightweight ONNXRuntime Deployment (Render Free, 512 MB RAM):** Exports the 14.0M-parameter DiT to a 27.55 MB self-contained FP16-weighted ONNX graph (`demo_assets/flow_dit_dust2.onnx`) and runs chunked CPU inference via `onnxruntime` without requiring PyTorch in production, bundled with a compiled React + TypeScript + Tailwind + HTML5 Canvas UI.
 
 ---
 
@@ -50,17 +42,17 @@ Evaluated on **800 held-out test scenes** (**2,821** hidden enemy agents) on an 
 
 ### Local Development
 ```bash
-# Backend (uses data/processed/de_dust2 & checkpoints/ if present, or falls back to demo_assets/)
+# Backend (uses demo_assets/flow_dit_dust2.onnx when present, or falls back to checkpoints/)
 uv run uvicorn ghostradar.api.server:app --host 0.0.0.0 --port 7860
 
 # Frontend dev server
 cd web && npm install && npm run dev
 ```
 
-### Docker (Hugging Face Space Compatible)
+### Docker (Render Free Compatible)
 ```bash
 docker build -t ghostradar-cs2 .
-docker run --rm -p 7860:7860 ghostradar-cs2
+docker run --rm -p 7860:7860 -e PORT=7860 ghostradar-cs2
 ```
 
 ---

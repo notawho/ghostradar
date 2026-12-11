@@ -16,13 +16,11 @@ from typing import Any
 os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
 
 import numpy as np
-import torch
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from scipy import ndimage
-from torch import nn
 
 from ghostradar.api.schemas import (
     AgentFrameState,
@@ -74,13 +72,14 @@ from ghostradar.config import (
     world_to_norm,
 )
 from ghostradar.data.fog_of_war import apply_fog_of_war, compute_obs_mask
-from ghostradar.models.flow_dit import FlowMatchingDiT, count_parameters
-from ghostradar.models.sampler import sample_trajectories
+from ghostradar.models.onnx_sampler import sample_trajectories_onnx
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _DEFAULT_CHECKPOINT_PATH = _REPO_ROOT / "checkpoints" / "flow_dit_dust2.pt"
+_DEFAULT_ONNX_PATH = _REPO_ROOT / "checkpoints" / "flow_dit_dust2.onnx"
 _DEFAULT_DATA_DIR = _REPO_ROOT / "data" / "processed" / "de_dust2"
 _DEMO_ASSETS_DIR = _REPO_ROOT / "demo_assets"
+_DEMO_ONNX_PATH = _DEMO_ASSETS_DIR / "flow_dit_dust2.onnx"
 _DEMO_CHECKPOINT_PATH = _DEMO_ASSETS_DIR / "flow_dit_dust2.pt"
 _DEMO_ROUNDS_DIR = _DEMO_ASSETS_DIR / "rounds"
 _DEFAULT_BENCHMARK_PATH = _REPO_ROOT / "docs" / "benchmark_results.json"
@@ -304,7 +303,7 @@ class _CachedRound:
         self.obs_mask_t = obs_mask_t
 
 
-def _patch_mps_linear_if_needed(model: nn.Module, device_str: str) -> None:
+def _patch_mps_linear_if_needed(model: Any, device_str: str) -> None:
     """Work around macOS < 15 PyTorch MPS linear selector crash using contiguous matmul."""
     if device_str != "mps" or platform.system() != "Darwin":
         return
@@ -315,6 +314,9 @@ def _patch_mps_linear_if_needed(model: nn.Module, device_str: str) -> None:
         return
     if major >= 15:
         return
+
+    import torch
+    from torch import nn
 
     for mod in model.modules():
         if isinstance(mod, nn.Linear):
@@ -383,18 +385,51 @@ class GhostRadarRuntime:
             ),
         )
 
-        self.device_str = os.environ.get("GHOSTRADAR_DEVICE") or get_device()
-        self.device = torch.device(self.device_str)
-        self.dtype = torch.float32
+        if self.checkpoint_path.suffix == ".onnx":
+            import onnxruntime as ort
 
-        ckpt = torch.load(self.checkpoint_path, map_location="cpu", weights_only=False)
-        model_cfg = ckpt.get("model_config") or {}
-        self.model = FlowMatchingDiT(**model_cfg)
-        self.model.load_state_dict(ckpt["state_dict"], strict=True)
-        self.model.to(device=self.device, dtype=self.dtype)
-        self.model.eval()
-        _patch_mps_linear_if_needed(self.model, self.device_str)
-        self.model_parameters = count_parameters(self.model)
+            self.backend = "onnx"
+            self.device_str = "onnx-cpu"
+            self.device = None
+            self.dtype = None
+            self.model = None
+            self._torch = None
+            self._sample_trajectories_torch = None
+
+            sess_opts = ort.SessionOptions()
+            sess_opts.inter_op_num_threads = 1
+            sess_opts.intra_op_num_threads = max(1, int(os.environ.get("GHOSTRADAR_ONNX_THREADS", "2")))
+            sess_opts.enable_mem_pattern = True
+            sess_opts.enable_cpu_mem_arena = True
+            self.ort_session = ort.InferenceSession(
+                str(self.checkpoint_path),
+                sess_options=sess_opts,
+                providers=["CPUExecutionProvider"],
+            )
+            meta = self.ort_session.get_modelmeta().custom_metadata_map
+            self.model_parameters = int(meta.get("model_parameters", "13999332"))
+        else:
+            import torch
+
+            from ghostradar.models.flow_dit import FlowMatchingDiT, count_parameters
+            from ghostradar.models.sampler import sample_trajectories
+
+            self.backend = "torch"
+            self.ort_session = None
+            self._torch = torch
+            self._sample_trajectories_torch = sample_trajectories
+            self.device_str = os.environ.get("GHOSTRADAR_DEVICE") or get_device()
+            self.device = torch.device(self.device_str)
+            self.dtype = torch.float32
+
+            ckpt = torch.load(self.checkpoint_path, map_location="cpu", weights_only=False)
+            model_cfg = ckpt.get("model_config") or {}
+            self.model = FlowMatchingDiT(**model_cfg)
+            self.model.load_state_dict(ckpt["state_dict"], strict=True)
+            self.model.to(device=self.device, dtype=self.dtype)
+            self.model.eval()
+            _patch_mps_linear_if_needed(self.model, self.device_str)
+            self.model_parameters = count_parameters(self.model)
 
         self.inference_lock = threading.Lock()
         self._round_cache_lock = threading.Lock()
@@ -546,10 +581,12 @@ class GhostRadarRuntime:
         )
 
     def _synchronize_device(self) -> None:
+        if self.backend != "torch" or self._torch is None:
+            return
         if self.device_str == "mps":
-            torch.mps.synchronize()
+            self._torch.mps.synchronize()
         elif self.device_str == "cuda":
-            torch.cuda.synchronize()
+            self._torch.cuda.synchronize()
 
     def predict(self, req: PredictRequest) -> PredictResponse:
         rnd = self.get_round(req.round_id)
@@ -572,11 +609,6 @@ class GhostRadarRuntime:
 
         hist_masked = apply_fog_of_war(x_hist, obs_hist)
 
-        hist_t = torch.from_numpy(hist_masked).unsqueeze(0).to(device=self.device, dtype=self.dtype)
-        obs_t = torch.from_numpy(obs_hist.copy()).unsqueeze(0).to(device=self.device)
-        cond_t = torch.from_numpy(cond_hist.copy()).unsqueeze(0).to(device=self.device, dtype=self.dtype)
-        side_t = torch.tensor([_SIDE_TO_INT[req.observer_side]], device=self.device, dtype=torch.long)
-
         moved_agents = req.counterfactual_overrides.moved_agents if req.counterfactual_overrides else {}
         added_smokes = req.counterfactual_overrides.added_smokes if req.counterfactual_overrides else []
         is_counterfactual = bool(moved_agents or added_smokes)
@@ -592,20 +624,60 @@ class GhostRadarRuntime:
             self._synchronize_device()
             t0_perf = time.perf_counter()
 
-            base_samples = sample_trajectories(
-                model=self.model,
-                hist=hist_t,
-                obs_mask=obs_t,
-                cond=cond_t,
-                observer_side=side_t,
-                num_samples=req.num_samples,
-                num_steps=req.num_steps,
-                seed=req.seed,
-            )
-            base_xy = base_samples[0, :, :, :, :2].detach().cpu().numpy()
+            if self.backend == "onnx":
+                assert self.ort_session is not None
+                hist_b = hist_masked[None, ...]
+                obs_b = obs_hist[None, ...]
+                cond_b = cond_hist[None, ...]
+                side_b = np.array([_SIDE_TO_INT[req.observer_side]], dtype=np.int64)
 
-            if is_counterfactual:
-                cf_samples = sample_trajectories(
+                base_samples_np = sample_trajectories_onnx(
+                    session=self.ort_session,
+                    hist=hist_b,
+                    obs_mask=obs_b,
+                    cond=cond_b,
+                    observer_side=side_b,
+                    num_samples=req.num_samples,
+                    num_steps=req.num_steps,
+                    seed=req.seed,
+                )
+                base_xy = base_samples_np[0, :, :, :, :2]
+
+                if is_counterfactual:
+                    cf_samples_np = sample_trajectories_onnx(
+                        session=self.ort_session,
+                        hist=hist_b,
+                        obs_mask=obs_b,
+                        cond=cond_b,
+                        observer_side=side_b,
+                        num_samples=req.num_samples,
+                        num_steps=req.num_steps,
+                        moved_agents=moved_agents,
+                        added_smokes=added_smokes,
+                        seed=req.seed,
+                    )
+                    pred_xy = cf_samples_np[0, :, :, :, :2]
+                else:
+                    pred_xy = base_xy
+            else:
+                assert self._torch is not None and self._sample_trajectories_torch is not None
+                torch_mod = self._torch
+                hist_t = (
+                    torch_mod.from_numpy(hist_masked)
+                    .unsqueeze(0)
+                    .to(device=self.device, dtype=self.dtype)
+                )
+                obs_t = torch_mod.from_numpy(obs_hist.copy()).unsqueeze(0).to(device=self.device)
+                cond_t = (
+                    torch_mod.from_numpy(cond_hist.copy())
+                    .unsqueeze(0)
+                    .to(device=self.device, dtype=self.dtype)
+                )
+                side_t = torch_mod.tensor(
+                    [_SIDE_TO_INT[req.observer_side]], device=self.device, dtype=torch_mod.long
+                )
+
+                base_samples = self._sample_trajectories_torch(
                     model=self.model,
                     hist=hist_t,
                     obs_mask=obs_t,
@@ -613,13 +685,26 @@ class GhostRadarRuntime:
                     observer_side=side_t,
                     num_samples=req.num_samples,
                     num_steps=req.num_steps,
-                    moved_agents=moved_agents,
-                    added_smokes=added_smokes,
                     seed=req.seed,
                 )
-                pred_xy = cf_samples[0, :, :, :, :2].detach().cpu().numpy()
-            else:
-                pred_xy = base_xy
+                base_xy = base_samples[0, :, :, :, :2].detach().cpu().numpy()
+
+                if is_counterfactual:
+                    cf_samples = self._sample_trajectories_torch(
+                        model=self.model,
+                        hist=hist_t,
+                        obs_mask=obs_t,
+                        cond=cond_t,
+                        observer_side=side_t,
+                        num_samples=req.num_samples,
+                        num_steps=req.num_steps,
+                        moved_agents=moved_agents,
+                        added_smokes=added_smokes,
+                        seed=req.seed,
+                    )
+                    pred_xy = cf_samples[0, :, :, :, :2].detach().cpu().numpy()
+                else:
+                    pred_xy = base_xy
 
             self._synchronize_device()
             latency_ms = (time.perf_counter() - t0_perf) * 1000.0
@@ -707,6 +792,23 @@ def get_server_port() -> int:
     return int(os.environ.get("PORT", "7860"))
 
 
+def _resolve_checkpoint_path(explicit: Path | str | None) -> Path:
+    if explicit is not None:
+        return Path(explicit)
+    env_val = os.environ.get("GHOSTRADAR_CHECKPOINT")
+    if env_val:
+        return Path(env_val)
+    for candidate in (
+        _DEMO_ONNX_PATH,
+        _DEFAULT_ONNX_PATH,
+        _DEFAULT_CHECKPOINT_PATH,
+        _DEMO_CHECKPOINT_PATH,
+    ):
+        if candidate.is_file():
+            return candidate
+    return _DEFAULT_CHECKPOINT_PATH
+
+
 def create_app(
     checkpoint_path: Path | str | None = None,
     data_dir: Path | str | None = None,
@@ -715,13 +817,7 @@ def create_app(
     web_dist_dir: Path | str | None = None,
 ) -> FastAPI:
     """Create and configure the GhostRadar FastAPI application."""
-    ckpt_p = _resolve_path_with_fallback(
-        checkpoint_path,
-        "GHOSTRADAR_CHECKPOINT",
-        _DEFAULT_CHECKPOINT_PATH,
-        fallback=_DEMO_CHECKPOINT_PATH,
-        validator=lambda p: p.is_file(),
-    )
+    ckpt_p = _resolve_checkpoint_path(checkpoint_path)
     data_p = _resolve_path_with_fallback(
         data_dir,
         "GHOSTRADAR_DATA_DIR",

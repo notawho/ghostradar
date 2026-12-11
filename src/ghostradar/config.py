@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import numpy as np
-import torch
 
 # Hugging Face dataset constants
 HF_DATASET_REPO = "ArnieRamesh/CounterStrike-Dataset"
@@ -142,6 +141,11 @@ _KNIFE_MIN_ID = 500
 
 def get_device() -> str:
     """Return best available torch device string: cuda -> mps -> cpu."""
+    try:
+        import torch
+    except ImportError:
+        return "cpu"
+
     if torch.cuda.is_available():
         return "cuda"
     if torch.backends.mps.is_available():
