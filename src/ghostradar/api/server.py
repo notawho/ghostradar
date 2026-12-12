@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import os
 import platform
 import threading
 import time
+from collections import OrderedDict
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -20,7 +22,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from scipy import ndimage
+from starlette.concurrency import run_in_threadpool
 
 from ghostradar.api.schemas import (
     AgentFrameState,
@@ -225,12 +227,42 @@ _PRESSURE_ZONES = {
 }
 
 
+def _binary_dilation(mask: np.ndarray, iterations: int = 1) -> np.ndarray:
+    """Pure-NumPy 4-connected binary dilation matching scipy.ndimage.binary_dilation."""
+    out = np.asarray(mask, dtype=bool).copy()
+    for _ in range(iterations):
+        padded = np.pad(out, 1, mode="constant", constant_values=False)
+        out = (
+            padded[1:-1, 1:-1]
+            | padded[:-2, 1:-1]
+            | padded[2:, 1:-1]
+            | padded[1:-1, :-2]
+            | padded[1:-1, 2:]
+        )
+    return out
+
+
+def _binary_erosion(mask: np.ndarray, iterations: int = 1) -> np.ndarray:
+    """Pure-NumPy 4-connected binary erosion matching scipy.ndimage.binary_erosion."""
+    out = np.asarray(mask, dtype=bool).copy()
+    for _ in range(iterations):
+        padded = np.pad(out, 1, mode="constant", constant_values=False)
+        out = (
+            padded[1:-1, 1:-1]
+            & padded[:-2, 1:-1]
+            & padded[2:, 1:-1]
+            & padded[1:-1, :-2]
+            & padded[1:-1, 2:]
+        )
+    return out
+
+
 def compute_walkable_layers_b64(walkable_mask: np.ndarray) -> str:
     """Encode a 256x256 uint8 layered map contour image from walkable_mask.npy as base64."""
     walkable = walkable_mask > 0
-    outer_bevel = ndimage.binary_dilation(walkable, iterations=3) & (~walkable)
-    inner_eroded1 = ndimage.binary_erosion(walkable, iterations=1)
-    inner_eroded4 = ndimage.binary_erosion(walkable, iterations=4)
+    outer_bevel = _binary_dilation(walkable, iterations=3) & (~walkable)
+    inner_eroded1 = _binary_erosion(walkable, iterations=1)
+    inner_eroded4 = _binary_erosion(walkable, iterations=4)
     contour_edge = walkable & (~inner_eroded1)
     walkable_floor = inner_eroded1 & (~inner_eroded4)
     walkable_core = inner_eroded4
@@ -286,10 +318,11 @@ def _compute_default_frame_idx(num_frames: int, g_arr: np.ndarray) -> tuple[bool
     bomb_planted = bool(plant_indices.size > 0)
     plant_frame = int(plant_indices[0]) if bomb_planted else None
 
-    if plant_frame is not None and plant_frame >= 24:
-        default_idx = min(max(plant_frame - 8, 15), num_frames - 1)
+    target_frame = 25 * TARGET_HZ  # ~25s into the round
+    if num_frames > target_frame:
+        default_idx = target_frame
     else:
-        default_idx = min(max(24, num_frames // 3), num_frames - 1)
+        default_idx = min(max(24, num_frames // 2), max(0, num_frames - 1))
     return bomb_planted, plant_frame, int(default_idx)
 
 
@@ -424,9 +457,9 @@ class GhostRadarRuntime:
 
             sess_opts = ort.SessionOptions()
             sess_opts.inter_op_num_threads = 1
-            sess_opts.intra_op_num_threads = max(1, int(os.environ.get("GHOSTRADAR_ONNX_THREADS", "1")))
-            sess_opts.enable_mem_pattern = False
-            sess_opts.enable_cpu_mem_arena = False
+            sess_opts.intra_op_num_threads = max(0, int(os.environ.get("GHOSTRADAR_ONNX_THREADS", "0")))
+            sess_opts.enable_mem_pattern = True
+            sess_opts.enable_cpu_mem_arena = True
             self.ort_session = ort.InferenceSession(
                 str(self.checkpoint_path),
                 sess_options=sess_opts,
@@ -459,6 +492,11 @@ class GhostRadarRuntime:
 
         self.inference_lock = threading.Lock()
         self._round_cache_lock = threading.Lock()
+        self._predict_cache_lock = threading.Lock()
+        self._predict_cache: OrderedDict[tuple[Any, ...], PredictResponse] = OrderedDict()
+        self._predict_cache_maxsize = 32
+        self._baseline_cache: OrderedDict[tuple[Any, ...], np.ndarray] = OrderedDict()
+        self._baseline_cache_maxsize = 32
         self._round_paths: dict[str, Path] = {}
         self._round_summaries: list[RoundSummary] = []
         self._summary_by_id: dict[str, RoundSummary] = {}
@@ -615,6 +653,7 @@ class GhostRadarRuntime:
             self._torch.cuda.synchronize()
 
     def predict(self, req: PredictRequest) -> PredictResponse:
+        t_req_start = time.perf_counter()
         rnd = self.get_round(req.round_id)
         num_frames = rnd.summary.num_frames
         if not (0 <= req.frame_idx < num_frames):
@@ -622,6 +661,36 @@ class GhostRadarRuntime:
                 status_code=400,
                 detail=f"frame_idx {req.frame_idx} out of bounds [0, {num_frames - 1}]",
             )
+
+        moved_agents = req.counterfactual_overrides.moved_agents if req.counterfactual_overrides else {}
+        added_smokes = req.counterfactual_overrides.added_smokes if req.counterfactual_overrides else []
+        is_counterfactual = bool(moved_agents or added_smokes)
+
+        moved_key = tuple(
+            sorted(
+                (int(k), round(float(v[0]), 4), round(float(v[1]), 4))
+                for k, v in moved_agents.items()
+            )
+        )
+        smokes_key = tuple((round(float(x), 4), round(float(y), 4)) for x, y in added_smokes)
+        base_key = (
+            req.round_id,
+            req.frame_idx,
+            req.observer_side,
+            req.num_samples,
+            req.num_steps,
+            req.seed,
+        )
+        cache_key = (*base_key, moved_key, smokes_key)
+
+        with self._predict_cache_lock:
+            cached_resp = self._predict_cache.get(cache_key)
+            if cached_resp is not None:
+                self._predict_cache.move_to_end(cache_key)
+                elapsed_ms = (time.perf_counter() - t_req_start) * 1000.0
+                return cached_resp.model_copy(
+                    update={"latency_ms": max(0.01, round(elapsed_ms, 2))}
+                )
 
         x_hist = _slice_history_window(rnd.x_arr, req.frame_idx, t_hist=T_HIST)
         cond_hist = _slice_history_window(rnd.g_arr, req.frame_idx, t_hist=T_HIST)
@@ -635,16 +704,17 @@ class GhostRadarRuntime:
 
         hist_masked = apply_fog_of_war(x_hist, obs_hist)
 
-        moved_agents = req.counterfactual_overrides.moved_agents if req.counterfactual_overrides else {}
-        added_smokes = req.counterfactual_overrides.added_smokes if req.counterfactual_overrides else []
-        is_counterfactual = bool(moved_agents or added_smokes)
-
         alive_t0_arr = x_hist[-1, :, FEAT_ALIVE] > 0.5
         obs_t0_arr = obs_hist[-1].copy()
         if moved_agents:
             for agent_idx in moved_agents:
                 if alive_t0_arr[int(agent_idx)]:
                     obs_t0_arr[int(agent_idx)] = True
+
+        with self._predict_cache_lock:
+            cached_base_xy = self._baseline_cache.get(base_key)
+            if cached_base_xy is not None:
+                self._baseline_cache.move_to_end(base_key)
 
         with self.inference_lock:
             self._synchronize_device()
@@ -657,17 +727,20 @@ class GhostRadarRuntime:
                 cond_b = cond_hist[None, ...]
                 side_b = np.array([_SIDE_TO_INT[req.observer_side]], dtype=np.int64)
 
-                base_samples_np = sample_trajectories_onnx(
-                    session=self.ort_session,
-                    hist=hist_b,
-                    obs_mask=obs_b,
-                    cond=cond_b,
-                    observer_side=side_b,
-                    num_samples=req.num_samples,
-                    num_steps=req.num_steps,
-                    seed=req.seed,
-                )
-                base_xy = base_samples_np[0, :, :, :, :2]
+                if cached_base_xy is not None:
+                    base_xy = cached_base_xy
+                else:
+                    base_samples_np = sample_trajectories_onnx(
+                        session=self.ort_session,
+                        hist=hist_b,
+                        obs_mask=obs_b,
+                        cond=cond_b,
+                        observer_side=side_b,
+                        num_samples=req.num_samples,
+                        num_steps=req.num_steps,
+                        seed=req.seed,
+                    )
+                    base_xy = base_samples_np[0, :, :, :, :2]
 
                 if is_counterfactual:
                     cf_samples_np = sample_trajectories_onnx(
@@ -703,17 +776,20 @@ class GhostRadarRuntime:
                     [_SIDE_TO_INT[req.observer_side]], device=self.device, dtype=torch_mod.long
                 )
 
-                base_samples = self._sample_trajectories_torch(
-                    model=self.model,
-                    hist=hist_t,
-                    obs_mask=obs_t,
-                    cond=cond_t,
-                    observer_side=side_t,
-                    num_samples=req.num_samples,
-                    num_steps=req.num_steps,
-                    seed=req.seed,
-                )
-                base_xy = base_samples[0, :, :, :, :2].detach().cpu().numpy()
+                if cached_base_xy is not None:
+                    base_xy = cached_base_xy
+                else:
+                    base_samples = self._sample_trajectories_torch(
+                        model=self.model,
+                        hist=hist_t,
+                        obs_mask=obs_t,
+                        cond=cond_t,
+                        observer_side=side_t,
+                        num_samples=req.num_samples,
+                        num_steps=req.num_steps,
+                        seed=req.seed,
+                    )
+                    base_xy = base_samples[0, :, :, :, :2].detach().cpu().numpy()
 
                 if is_counterfactual:
                     cf_samples = self._sample_trajectories_torch(
@@ -763,7 +839,7 @@ class GhostRadarRuntime:
                 ghost_errors_units[a] = round(centroid_dist, 1)
                 ghost_min_errors_units[a] = round(float(np.min(k_dists)), 1)
 
-        return PredictResponse(
+        response = PredictResponse(
             round_id=req.round_id,
             frame_idx=req.frame_idx,
             observer_side=req.observer_side,
@@ -783,6 +859,17 @@ class GhostRadarRuntime:
             site_pressure=site_pressure,
             baseline_site_pressure=baseline_site_pressure,
         )
+
+        with self._predict_cache_lock:
+            if cached_base_xy is None:
+                self._baseline_cache[base_key] = base_xy
+                if len(self._baseline_cache) > self._baseline_cache_maxsize:
+                    self._baseline_cache.popitem(last=False)
+            self._predict_cache[cache_key] = response
+            if len(self._predict_cache) > self._predict_cache_maxsize:
+                self._predict_cache.popitem(last=False)
+
+        return response
 
 
 def _is_valid_data_dir(path: Path) -> bool:
@@ -818,28 +905,46 @@ def get_server_port() -> int:
     return int(os.environ.get("PORT", "7860"))
 
 
+def _has_torch_accelerator() -> bool:
+    """Return True if PyTorch is installed with a CUDA or MPS accelerator (unless forced to cpu)."""
+    env_dev = os.environ.get("GHOSTRADAR_DEVICE", "").strip().lower()
+    if env_dev == "cpu":
+        return False
+    if env_dev in {"cuda", "mps"}:
+        return True
+    try:
+        import torch
+    except ImportError:
+        return False
+    return bool(torch.cuda.is_available() or torch.backends.mps.is_available())
+
+
 def _resolve_checkpoint_path(explicit: Path | str | None, root: Path | None = None) -> Path:
     if explicit is not None:
         return Path(explicit)
     env_val = os.environ.get("GHOSTRADAR_CHECKPOINT")
     if env_val:
         return Path(env_val)
-    if root is None or root == _REPO_ROOT:
-        candidates = (
-            _DEMO_ONNX_PATH,
-            _DEFAULT_ONNX_PATH,
-            _DEFAULT_CHECKPOINT_PATH,
-            _DEMO_CHECKPOINT_PATH,
-        )
-        fallback = _DEFAULT_CHECKPOINT_PATH
+
+    base = _REPO_ROOT if root is None else root
+    pt_candidates = (
+        (_DEFAULT_CHECKPOINT_PATH, _DEMO_CHECKPOINT_PATH)
+        if base == _REPO_ROOT
+        else (base / "checkpoints" / "flow_dit_dust2.pt", base / "demo_assets" / "flow_dit_dust2.pt")
+    )
+    onnx_candidates = (
+        (_DEMO_ONNX_PATH, _DEFAULT_ONNX_PATH)
+        if base == _REPO_ROOT
+        else (base / "demo_assets" / "flow_dit_dust2.onnx", base / "checkpoints" / "flow_dit_dust2.onnx")
+    )
+
+    if _has_torch_accelerator():
+        candidates = (*pt_candidates, *onnx_candidates)
+        fallback = pt_candidates[0]
     else:
-        candidates = (
-            root / "demo_assets" / "flow_dit_dust2.onnx",
-            root / "checkpoints" / "flow_dit_dust2.onnx",
-            root / "checkpoints" / "flow_dit_dust2.pt",
-            root / "demo_assets" / "flow_dit_dust2.pt",
-        )
-        fallback = root / "checkpoints" / "flow_dit_dust2.pt"
+        candidates = (*onnx_candidates, *pt_candidates)
+        fallback = pt_candidates[0]
+
     for candidate in candidates:
         if candidate.is_file():
             return candidate
@@ -958,9 +1063,13 @@ def create_app(
     def get_round_detail(round_id: str, request: Request) -> RoundDetailResponse:
         return _get_runtime(request).build_round_detail(round_id)
 
+    predict_lock = asyncio.Lock()
+
     @application.post("/api/predict", response_model=PredictResponse)
-    def predict(req: PredictRequest, request: Request) -> PredictResponse:
-        return _get_runtime(request).predict(req)
+    async def predict(req: PredictRequest, request: Request) -> PredictResponse:
+        rt = _get_runtime(request)
+        async with predict_lock:
+            return await run_in_threadpool(rt.predict, req)
 
     if dist_p.is_dir() and (dist_p / "index.html").is_file():
         application.mount("/", StaticFiles(directory=str(dist_p), html=True), name="static_ui")

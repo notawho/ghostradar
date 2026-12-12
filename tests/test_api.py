@@ -339,6 +339,60 @@ def test_root_resolution_outside_repo(monkeypatch: pytest.MonkeyPatch, tmp_path:
         assert root_resp.status_code == 200
         assert "Docker UI" in root_resp.text
 
+
+def test_backend_selection_default_frame_and_lru_cache(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import ghostradar.api.server as server_mod
+
+    # 1. _compute_default_frame_idx defaults to ~25s (frame 100 @ 4 Hz) on long rounds
+    g_long = np.zeros((200, 16), dtype=np.float32)
+    _, _, def_long = server_mod._compute_default_frame_idx(200, g_long)
+    assert def_long == 100
+
+    g_short = np.zeros((60, 16), dtype=np.float32)
+    _, _, def_short = server_mod._compute_default_frame_idx(60, g_short)
+    assert def_short == 30
+
+    # 2. _resolve_checkpoint_path prefers .pt when accelerator is available, .onnx otherwise
+    fake_root = tmp_path / "repo"
+    (fake_root / "checkpoints").mkdir(parents=True)
+    (fake_root / "demo_assets").mkdir(parents=True)
+    pt_path = fake_root / "checkpoints" / "flow_dit_dust2.pt"
+    onnx_path = fake_root / "demo_assets" / "flow_dit_dust2.onnx"
+    pt_path.write_bytes(b"pt")
+    onnx_path.write_bytes(b"onnx")
+
+    monkeypatch.delenv("GHOSTRADAR_CHECKPOINT", raising=False)
+    monkeypatch.setattr(server_mod, "_has_torch_accelerator", lambda: True)
+    assert server_mod._resolve_checkpoint_path(None, root=fake_root) == pt_path
+
+    monkeypatch.setattr(server_mod, "_has_torch_accelerator", lambda: False)
+    assert server_mod._resolve_checkpoint_path(None, root=fake_root) == onnx_path
+
+    # 3. LRU cache hit returns identical trajectories with latency_ms > 0
+    app = server_mod.create_app()
+    with TestClient(app) as client:
+        rounds = client.get("/api/rounds").json()["rounds"]
+        rid = rounds[0]["round_id"]
+        payload = {
+            "round_id": rid,
+            "frame_idx": rounds[0]["default_frame_idx"],
+            "observer_side": "CT",
+            "num_samples": 4,
+            "num_steps": 2,
+            "seed": 42,
+        }
+        r1 = client.post("/api/predict", json=payload)
+        assert r1.status_code == 200
+        d1 = r1.json()
+        r2 = client.post("/api/predict", json=payload)
+        assert r2.status_code == 200
+        d2 = r2.json()
+        assert d2["latency_ms"] > 0.0
+        assert d2["trajectories"] == d1["trajectories"]
+        assert d2["site_pressure"] == d1["site_pressure"]
+
     # 3. With GHOSTRADAR_ROOT unset, cwd is used before __file__.parents[3]
     monkeypatch.delenv("GHOSTRADAR_ROOT", raising=False)
     monkeypatch.chdir(app_root)
@@ -355,3 +409,57 @@ def test_root_resolution_outside_repo(monkeypatch: pytest.MonkeyPatch, tmp_path:
         root_resp = client.get("/")
         assert root_resp.status_code == 200
         assert "Docker UI" in root_resp.text
+
+
+def test_backend_selection_default_frame_and_lru_cache(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import ghostradar.api.server as server_mod
+
+    # 1. _compute_default_frame_idx defaults to ~25s (frame 100 @ 4 Hz) on long rounds
+    g_long = np.zeros((200, 16), dtype=np.float32)
+    _, _, def_long = server_mod._compute_default_frame_idx(200, g_long)
+    assert def_long == 100
+
+    g_short = np.zeros((60, 16), dtype=np.float32)
+    _, _, def_short = server_mod._compute_default_frame_idx(60, g_short)
+    assert def_short == 30
+
+    # 2. _resolve_checkpoint_path prefers .pt when accelerator is available, .onnx otherwise
+    fake_root = tmp_path / "repo"
+    (fake_root / "checkpoints").mkdir(parents=True)
+    (fake_root / "demo_assets").mkdir(parents=True)
+    pt_path = fake_root / "checkpoints" / "flow_dit_dust2.pt"
+    onnx_path = fake_root / "demo_assets" / "flow_dit_dust2.onnx"
+    pt_path.write_bytes(b"pt")
+    onnx_path.write_bytes(b"onnx")
+
+    monkeypatch.delenv("GHOSTRADAR_CHECKPOINT", raising=False)
+    monkeypatch.setattr(server_mod, "_has_torch_accelerator", lambda: True)
+    assert server_mod._resolve_checkpoint_path(None, root=fake_root) == pt_path
+
+    monkeypatch.setattr(server_mod, "_has_torch_accelerator", lambda: False)
+    assert server_mod._resolve_checkpoint_path(None, root=fake_root) == onnx_path
+
+    # 3. LRU cache hit returns identical trajectories with latency_ms > 0
+    app = server_mod.create_app()
+    with TestClient(app) as client:
+        rounds = client.get("/api/rounds").json()["rounds"]
+        rid = rounds[0]["round_id"]
+        payload = {
+            "round_id": rid,
+            "frame_idx": rounds[0]["default_frame_idx"],
+            "observer_side": "CT",
+            "num_samples": 4,
+            "num_steps": 2,
+            "seed": 42,
+        }
+        r1 = client.post("/api/predict", json=payload)
+        assert r1.status_code == 200
+        d1 = r1.json()
+        r2 = client.post("/api/predict", json=payload)
+        assert r2.status_code == 200
+        d2 = r2.json()
+        assert d2["latency_ms"] > 0.0
+        assert d2["trajectories"] == d1["trajectories"]
+        assert d2["site_pressure"] == d1["site_pressure"]

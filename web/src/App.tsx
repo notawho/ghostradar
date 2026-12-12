@@ -61,6 +61,16 @@ export const App: React.FC = () => {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
+  const lastInferenceParamsRef = useRef<{ numSamples: number; numSteps: number }>({
+    numSamples: 24,
+    numSteps: 6,
+  });
+
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, []);
 
   // Initial bootstrap: health, map geometry, benchmarks, rounds list
   useEffect(() => {
@@ -96,11 +106,15 @@ export const App: React.FC = () => {
   useEffect(() => {
     if (!selectedRoundId) return;
     let active = true;
+    abortRef.current?.abort();
     setIsPlaying(false);
+    setIsPredicting(false);
+    setRoundDetail(null);
     setMovedAgents({});
     setAddedSmokes([]);
     setDropSmokeMode(false);
     setPrediction(null);
+    setErrorMsg(null);
 
     fetchRoundDetail(selectedRoundId)
       .then((detail) => {
@@ -122,50 +136,62 @@ export const App: React.FC = () => {
     Object.keys(movedAgents).length > 0 || addedSmokes.length > 0;
 
   const runInference = useCallback(
-    (numSamples: number) => {
-      if (!selectedRoundId || !roundDetail) return;
+    async (numSamples: number, numSteps: number) => {
+      if (!selectedRoundId || !roundDetail || roundDetail.round_id !== selectedRoundId) return;
+      lastInferenceParamsRef.current = { numSamples, numSteps };
       abortRef.current?.abort();
       const ctrl = new AbortController();
       abortRef.current = ctrl;
       setIsPredicting(true);
       setErrorMsg(null);
 
-      postPredict(
-        {
-          round_id: selectedRoundId,
-          frame_idx: frameIdx,
-          observer_side: observerSide,
-          num_samples: numSamples,
-          num_steps: 12,
-          seed: 42,
-          counterfactual_overrides: hasCounterfactual
-            ? {
-                moved_agents: movedAgents,
-                added_smokes: addedSmokes,
-              }
-            : null,
-        },
-        ctrl.signal,
-      )
-        .then((res) => {
+      const timeoutId = window.setTimeout(() => ctrl.abort("timeout"), 45_000);
+      try {
+        const res = await postPredict(
+          {
+            round_id: selectedRoundId,
+            frame_idx: frameIdx,
+            observer_side: observerSide,
+            num_samples: numSamples,
+            num_steps: numSteps,
+            seed: 42,
+            counterfactual_overrides: hasCounterfactual
+              ? {
+                  moved_agents: movedAgents,
+                  added_smokes: addedSmokes,
+                }
+              : null,
+          },
+          ctrl.signal,
+        );
+        if (abortRef.current === ctrl) {
           setPrediction(res);
-          setIsPredicting(false);
-        })
-        .catch((err: unknown) => {
-          if (err instanceof DOMException && err.name === "AbortError") return;
-          setIsPredicting(false);
+        }
+      } catch (err: unknown) {
+        if (abortRef.current !== ctrl) return;
+        if (ctrl.signal.reason === "timeout") {
+          setErrorMsg("Prediction timed out after 45s");
+        } else if (err instanceof DOMException && err.name === "AbortError") {
+          return;
+        } else {
           setErrorMsg(err instanceof Error ? err.message : "Prediction failed");
-        });
+        }
+      } finally {
+        window.clearTimeout(timeoutId);
+        if (abortRef.current === ctrl) {
+          setIsPredicting(false);
+        }
+      }
     },
     [selectedRoundId, roundDetail, frameIdx, observerSide, hasCounterfactual, movedAgents, addedSmokes],
   );
 
   // Auto-run fast preview inference when paused on a new frame or observer side
   useEffect(() => {
-    if (isPlaying || !roundDetail) return;
+    if (isPlaying || !roundDetail || roundDetail.round_id !== selectedRoundId) return;
     const timer = window.setTimeout(() => {
-      runInference(hasCounterfactual ? 50 : 24);
-    }, 180);
+      void runInference(24, 6);
+    }, 350);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedRoundId, frameIdx, observerSide, isPlaying, roundDetail]);
@@ -306,8 +332,18 @@ export const App: React.FC = () => {
 
       {errorMsg && (
         <div className="mx-auto mt-3 max-w-[1520px] px-4">
-          <div className="rounded-lg border border-rose-500/40 bg-rose-950/50 px-3 py-2 font-mono text-xs text-rose-200">
-            Error: {errorMsg}
+          <div className="flex items-center justify-between gap-3 rounded-lg border border-rose-500/40 bg-rose-950/50 px-3 py-2 font-mono text-xs text-rose-200">
+            <span>Error: {errorMsg}</span>
+            <button
+              type="button"
+              onClick={() => {
+                const { numSamples, numSteps } = lastInferenceParamsRef.current;
+                void runInference(numSamples, numSteps);
+              }}
+              className="shrink-0 rounded border border-rose-400/50 bg-rose-900/60 px-2.5 py-1 text-[11px] font-semibold text-rose-100 transition hover:bg-rose-800/70"
+            >
+              Retry
+            </button>
           </div>
         </div>
       )}
@@ -540,7 +576,7 @@ export const App: React.FC = () => {
                 onClick={() => {
                   setIsPlaying(false);
                   setDropSmokeMode(false);
-                  runInference(50);
+                  void runInference(50, 10);
                 }}
                 className="flex items-center justify-center gap-1.5 rounded-lg bg-gradient-to-r from-sky-500 to-teal-400 px-3 py-2 font-mono text-xs font-bold text-slate-950 shadow-lg transition hover:brightness-110 disabled:opacity-50"
               >

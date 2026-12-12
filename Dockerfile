@@ -14,7 +14,7 @@ RUN useradd -m -u 1000 user
 
 WORKDIR /app
 
-RUN pip install --no-cache-dir onnxruntime fastapi uvicorn pydantic numpy scipy
+RUN pip install --no-cache-dir onnxruntime fastapi uvicorn pydantic numpy
 
 COPY --chown=1000:1000 pyproject.toml SPEC.md ./
 COPY --chown=1000:1000 src/ ./src/

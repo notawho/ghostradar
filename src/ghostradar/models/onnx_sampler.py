@@ -185,7 +185,7 @@ def sample_trajectories_onnx(
     effective_chunk = (
         chunk_size
         if chunk_size is not None
-        else max(1, int(os.environ.get("GHOSTRADAR_ONNX_CHUNK_SIZE", "10")))
+        else max(1, int(os.environ.get("GHOSTRADAR_ONNX_CHUNK_SIZE", "16")))
     )
 
     hist_cf, obs_cf, cond_cf = apply_counterfactual_overrides_np(
