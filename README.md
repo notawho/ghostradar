@@ -1,6 +1,6 @@
 # GhostRadar CS2 — Fog-of-War Ghost Radar & Counterfactual Clutch Simulator
 
-[Demo Video](#)
+<!-- DEMO_VIDEO_SLOT -->
 
 [![GitHub](https://img.shields.io/badge/GitHub-notawho%2Fghostradar-181717?logo=github)](https://github.com/notawho/ghostradar)
 [![Dataset](https://img.shields.io/badge/Dataset-CounterStrike--Dataset%20(CC%20BY--NC%204.0)-f59e0b)](https://huggingface.co/datasets/ArnieRamesh/CounterStrike-Dataset)
